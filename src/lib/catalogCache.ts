@@ -64,3 +64,31 @@ export const getCachedCategories = unstable_cache(
   }
 );
 
+/**
+ * Obtiene la configuración general del club en caché de memoria del servidor durante 1 hora (3600s).
+ * Evita cientos de peticiones repetitivas a Supabase por bots, layouts y landing pages.
+ */
+export const getCachedClubSettings = unstable_cache(
+  async () => {
+    const supabase = getServiceSupabase();
+    const { data, error } = await supabase
+      .from('club_settings')
+      .select('*')
+      .eq('id', 1)
+      .maybeSingle();
+
+    if (error) {
+      console.error('Error cargando club_settings en caché:', error);
+      return null;
+    }
+
+    return data;
+  },
+  ['club-settings-key'],
+  {
+    revalidate: 3600,
+    tags: ['club_settings'],
+  }
+);
+
+

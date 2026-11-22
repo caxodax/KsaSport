@@ -1,4 +1,5 @@
 import { getServiceSupabase } from '@/lib/supabase'
+import { getCachedClubSettings } from '@/lib/catalogCache'
 import { notFound } from 'next/navigation'
 import PublicVerifyView from '@/components/portal/PublicVerifyView'
 
@@ -8,21 +9,16 @@ export default async function VerifyAthletePage(props: { params: Promise<{ id: s
   const params = await props.params;
   const adminSupabase = getServiceSupabase();
   
-  const [athleteRes, settingsRes] = await Promise.all([
+  const [athleteRes, settings] = await Promise.all([
     adminSupabase
       .from('athletes')
       .select('*, teams(id, name, logo_url, category)')
       .eq('id', params.id)
       .single(),
-    adminSupabase
-      .from('club_settings')
-      .select('logo_url, whatsapp_number')
-      .eq('id', 1)
-      .single()
+    getCachedClubSettings()
   ]);
 
   const athlete = athleteRes.data;
-  const settings = settingsRes.data;
 
   if (!athlete) {
     notFound();

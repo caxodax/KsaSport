@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import BrandLogo from '@/components/ui/BrandLogo';
-import { getServiceSupabase } from '@/lib/supabase';
+import { getCachedClubSettings } from '@/lib/catalogCache';
 import AthleteBottomNav from '@/components/portal/AthleteBottomNav';
 
 export default async function PortalLayout({
@@ -8,12 +8,7 @@ export default async function PortalLayout({
 }: {
   children: React.ReactNode
 }) {
-  const supabase = getServiceSupabase();
-  const { data: settings } = await supabase
-    .from('club_settings')
-    .select('logo_url')
-    .eq('id', 1)
-    .single();
+  const settings = await getCachedClubSettings();
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col w-full max-w-full overflow-x-clip pb-16 md:pb-0">

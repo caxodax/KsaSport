@@ -1,6 +1,7 @@
 import Sidebar from './Sidebar';
 import { createClient } from '@/lib/supabase/server';
 import { getServiceSupabase } from '@/lib/supabase';
+import { getCachedClubSettings } from '@/lib/catalogCache';
 import { redirect } from 'next/navigation';
 
 export default async function AdminLayout({
@@ -37,12 +38,8 @@ export default async function AdminLayout({
   const permissions = (adminUser.admin_roles as any)?.permissions || []
   const roleName = (adminUser.admin_roles as any)?.name || 'Admin'
   
-  // Obtener logotipo de la configuración
-  const { data: settings } = await adminSupabase
-    .from('club_settings')
-    .select('logo_url')
-    .eq('id', 1)
-    .single()
+  // Obtener logotipo de la configuración (desde caché para evitar golpear la DB)
+  const settings = await getCachedClubSettings()
 
   // Consultar si el usuario autenticado es miembro del staff
   let staffProfile: { id: string; name: string; avatar_url?: string | null; role?: string } | null = null;

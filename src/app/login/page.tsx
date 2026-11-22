@@ -3,7 +3,9 @@ import Link from 'next/link';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import BrandLogo from '@/components/ui/BrandLogo';
 import LoginForm from './LoginForm';
-import { getServiceSupabase } from '@/lib/supabase';
+import { getCachedClubSettings } from '@/lib/catalogCache';
+
+export const revalidate = 3600;
 
 export const metadata = {
   title: 'Iniciar Sesión | KsaSport',
@@ -11,12 +13,7 @@ export const metadata = {
 };
 
 export default async function LoginPage() {
-  const supabase = getServiceSupabase();
-  const { data: settings } = await supabase
-    .from('club_settings')
-    .select('logo_url')
-    .eq('id', 1)
-    .single();
+  const settings = await getCachedClubSettings();
 
   return (
     <div className="min-h-screen bg-kasa-fondo flex flex-col justify-center py-10 px-4 sm:px-6 lg:px-8 relative selection:bg-kasa-dorado selection:text-kasa-vinotinto">

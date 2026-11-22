@@ -5,8 +5,9 @@ import BentoFeatures from '@/components/landing/BentoFeatures';
 import EventShowcase from '@/components/landing/EventShowcase';
 import CallToAction from '@/components/landing/CallToAction';
 import Footer from '@/components/landing/Footer';
+import { getCachedClubSettings } from '@/lib/catalogCache';
 
-import { getServiceSupabase } from '@/lib/supabase';
+export const revalidate = 3600; // Servir desde Edge CDN con revalidación cada hora
 
 export const metadata = {
   title: 'KsaSport',
@@ -14,12 +15,7 @@ export const metadata = {
 };
 
 export default async function PublicLandingPage() {
-  const supabase = getServiceSupabase();
-  const { data: settings } = await supabase
-    .from('club_settings')
-    .select('*')
-    .eq('id', 1)
-    .single();
+  const settings = await getCachedClubSettings();
 
   return (
     <div className="min-h-screen bg-background flex flex-col font-sans selection:bg-kasa-dorado selection:text-kasa-vinotinto w-full max-w-full overflow-x-clip">

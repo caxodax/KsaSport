@@ -41,6 +41,7 @@ export async function updateGlobalSettings(formData: FormData) {
   revalidatePath('/admin/settings')
   revalidatePath('/admin')
   revalidatePath('/portal/dashboard/pagos')
+  revalidatePath('/', 'layout')
   return { success: true, settings: updatedSettings }
 }
 
@@ -337,7 +338,7 @@ export async function updatePortalAndCalendarSettings(formData: FormData) {
     revalidatePath('/portal')
     revalidatePath('/login')
     revalidatePath('/portal/login')
-    revalidatePath('/')
+    revalidatePath('/', 'layout')
     return { success: true, settings: updatedSettings }
   } catch (err: any) {
     if (err?.digest?.startsWith('NEXT_REDIRECT') || err?.message === 'NEXT_REDIRECT') {
