@@ -1,5 +1,6 @@
-import { getServiceSupabase } from '@/lib/supabase'
+import { getServiceSupabase, fetchAllRows } from '@/lib/supabase'
 import { Calendar } from 'lucide-react'
+import Link from 'next/link'
 import { checkAdminPermission } from '@/lib/auth-admin'
 import DateRangeFilter from '../DateRangeFilter'
 import { parseDateRange } from '@/lib/dateRange'
@@ -19,19 +20,44 @@ export default async function PaymentsPage({
   const { timestampStartIso, timestampEndIso, formattedRange } = parseDateRange(resolvedParams);
   const supabase = getServiceSupabase()
 
-  // Obtener pagos con datos de la atleta en el rango horario oficial de Venezuela
-  const { data: rawPayments } = await supabase
-    .from('payments')
-    .select(`
-      *,
-      athletes (
-        name,
-        cedula
-      )
-    `)
-    .gte('created_at', timestampStartIso)
-    .lte('created_at', timestampEndIso)
-    .order('created_at', { ascending: false })
+  // Obtener pagos del rango horario oficial de Venezuela + TODOS los Pendiente por revisar (sin truncar a 1,000 filas)
+  const [{ data: rangePayments }, { data: openPendingPayments }] = await Promise.all([
+    fetchAllRows(() =>
+      supabase
+        .from('payments')
+        .select(`
+          *,
+          athletes (
+            name,
+            cedula
+          )
+        `)
+        .gte('created_at', timestampStartIso)
+        .lte('created_at', timestampEndIso)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+    ),
+    fetchAllRows(() =>
+      supabase
+        .from('payments')
+        .select(`
+          *,
+          athletes (
+            name,
+            cedula
+          )
+        `)
+        .eq('status', 'Pendiente')
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+    ),
+  ]);
+
+  const mergedById = new Map<string, any>();
+  for (const p of [...(openPendingPayments || []), ...(rangePayments || [])]) {
+    if (!mergedById.has(p.id)) mergedById.set(p.id, p);
+  }
+  const rawPayments = Array.from(mergedById.values());
 
   // Garantizar que los pagos 'Pendiente' salgan siempre de primero, luego por fecha más reciente
   const STATUS_PRIORITY: Record<string, number> = {
@@ -159,7 +185,13 @@ export default async function PaymentsPage({
             </span>
           </div>
         </div>
-        <div className="shrink-0 w-full sm:w-auto">
+        <div className="shrink-0 w-full sm:w-auto flex items-center gap-2">
+          <Link
+            href="/admin/payments/cashea"
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-yellow-400 hover:bg-yellow-500 text-black text-xs font-bold rounded-xl shadow-xs transition"
+          >
+            <span>🟡 Órdenes Cashea</span>
+          </Link>
           <ExportPaymentsButton data={exportPayload} />
         </div>
       </div>

@@ -1,4 +1,4 @@
-import { getServiceSupabase } from '@/lib/supabase';
+import { getServiceSupabase, fetchAllRows } from '@/lib/supabase';
 import { CircleDollarSign, TrendingUp, CreditCard, ShoppingCart, BarChart3, Receipt, ChevronUp, Users, Calendar, Euro, Tag } from 'lucide-react';
 import DateRangeFilter from '../DateRangeFilter';
 import LedgerProductFilter from './LedgerProductFilter';
@@ -33,14 +33,17 @@ export default async function LedgerPage({
     .filter(p => selectedProductIds.includes(p.id))
     .map(p => p.name);
 
-  // Fetch ALL completed payments in the date range
-  const { data: rawPayments, error: paymentsError } = await supabase
-    .from('payments')
-    .select('id, amount, method, reference_number, rate_type, exchange_rate, usdt_promedio, transferred_amount, payment_currency, date_rate, created_at, product_id, products(name), athletes(name, cedula)')
-    .eq('status', 'Completado')
-    .gte('created_at', startDate.toISOString())
-    .lte('created_at', endDate.toISOString())
-    .order('created_at', { ascending: false });
+  // Fetch ALL completed payments in the date range (paginando >1000 filas)
+  const { data: rawPayments, error: paymentsError } = await fetchAllRows(() =>
+    supabase
+      .from('payments')
+      .select('id, amount, method, reference_number, rate_type, exchange_rate, usdt_promedio, transferred_amount, payment_currency, date_rate, created_at, product_id, products(name), athletes(name, cedula)')
+      .eq('status', 'Completado')
+      .gte('created_at', startDate.toISOString())
+      .lte('created_at', endDate.toISOString())
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
+  );
 
   if (paymentsError) {
     console.error('Error fetching completed payments for ledger:', paymentsError);
@@ -63,21 +66,32 @@ export default async function LedgerPage({
     return selectedProductIds.includes(prod.id);
   });
 
-  // Fetch payments for active installment products to calculate pending debt
-  const { data: installmentPayments } = await supabase
-    .from('payments')
-    .select('product_id, athlete_id, amount, status')
-    .in('status', ['Completado', 'Pendiente']);
-
-  // Fetch all opt-ins to calculate expected revenue for tournaments
-  const { data: allOptIns } = await supabase
-    .from('athlete_product_opt_ins')
-    .select('product_id, athlete_id, athletes(name)');
-
-  // Fetch all exemptions to remove from expected revenue
-  const { data: allExemptions } = await supabase
-    .from('athlete_exemptions')
-    .select('product_id, athlete_id');
+  // Fetch payments, opt-ins y exoneraciones completos (paginando >1000 filas)
+  const [
+    { data: installmentPayments },
+    { data: allOptIns },
+    { data: allExemptions },
+  ] = await Promise.all([
+    fetchAllRows(() =>
+      supabase
+        .from('payments')
+        .select('product_id, athlete_id, amount, status')
+        .in('status', ['Completado', 'Pendiente'])
+        .order('id', { ascending: true })
+    ),
+    fetchAllRows(() =>
+      supabase
+        .from('athlete_product_opt_ins')
+        .select('product_id, athlete_id, athletes(name)')
+        .order('id', { ascending: true })
+    ),
+    fetchAllRows(() =>
+      supabase
+        .from('athlete_exemptions')
+        .select('product_id, athlete_id')
+        .order('id', { ascending: true })
+    ),
+  ]);
 
   // --- Metrics Calculation ---
   let totalRevenue = 0;

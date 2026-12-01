@@ -1,4 +1,4 @@
-import { getServiceSupabase } from '@/lib/supabase';
+import { getServiceSupabase, fetchAllRows } from '@/lib/supabase';
 import { 
   Users, AlertCircle, CircleDollarSign, TrendingUp, 
   Calendar, Tag, Layers, CheckCircle2, Clock, X
@@ -159,16 +159,23 @@ export default async function DashboardPage({
     });
 
     // 2. Consultar inscripciones (opt-ins) y exoneraciones correspondientes
-    const { data: optInsData } = optInProductIds.size > 0
-      ? await supabase
-          .from('athlete_product_opt_ins')
+    const [{ data: optInsData }, { data: allExemptionsData }] = await Promise.all([
+      optInProductIds.size > 0
+        ? fetchAllRows(() =>
+            supabase
+              .from('athlete_product_opt_ins')
+              .select('athlete_id, product_id')
+              .in('product_id', Array.from(optInProductIds))
+              .order('id', { ascending: true })
+          )
+        : Promise.resolve({ data: [] as any[], error: null }),
+      fetchAllRows(() =>
+        supabase
+          .from('athlete_exemptions')
           .select('athlete_id, product_id')
-          .in('product_id', Array.from(optInProductIds))
-      : { data: [] };
-
-    const { data: allExemptionsData } = await supabase
-      .from('athlete_exemptions')
-      .select('athlete_id, product_id');
+          .order('id', { ascending: true })
+      ),
+    ]);
 
     const athleteOptInSet = new Set(
       optInsData?.map((o) => `${o.athlete_id}_${o.product_id}`) || []
@@ -177,11 +184,14 @@ export default async function DashboardPage({
       allExemptionsData?.map((e) => `${e.athlete_id}_${e.product_id}`) || []
     );
 
-    // 3. Consultar todos los pagos para los productos seleccionados (incluyendo pagos adelantados o extemporáneos)
-    const { data: productPayments } = await supabase
-      .from('payments')
-      .select('id, athlete_id, product_id, amount, status, created_at, reference_number, concept')
-      .in('product_id', selectedProductIds);
+    // 3. Consultar todos los pagos para los productos seleccionados (paginando >1000 filas)
+    const { data: productPayments } = await fetchAllRows(() =>
+      supabase
+        .from('payments')
+        .select('id, athlete_id, product_id, amount, status, created_at, reference_number, concept')
+        .in('product_id', selectedProductIds)
+        .order('id', { ascending: true })
+    );
 
     // 4. Inicializar mapa de estadísticas individuales por producto
     const productStatsMap = new Map<

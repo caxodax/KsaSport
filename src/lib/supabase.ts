@@ -17,3 +17,27 @@ export const getServiceSupabase = () => {
   }
   return createClient(supabaseUrl, process.env.SUPABASE_SERVICE_ROLE_KEY);
 };
+
+/**
+ * Pagina consultas PostgREST en bloques de 1,000 filas para evitar el truncamiento
+ * silencioso del límite por defecto de Supabase.
+ * # ponytail: escalar a RPC SQL si alguna consulta supera ~10,000 filas.
+ */
+export async function fetchAllRows<T = any>(
+  buildQuery: () => any,
+  pageSize = 1000
+): Promise<{ data: T[]; error: any }> {
+  const rows: T[] = [];
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await buildQuery().range(from, from + pageSize - 1);
+    if (error) return { data: rows, error };
+    if (!data || data.length === 0) break;
+    rows.push(...data);
+    if (data.length < pageSize) break;
+    from += pageSize;
+  }
+
+  return { data: rows, error: null };
+}
