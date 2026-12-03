@@ -234,12 +234,7 @@ export default function PaymentForm({
 
     setLoading(true)
     setError('')
-    
-    const formData = new FormData()
-    formData.append('product_id', selectedProduct.id)
-    formData.append('concept', selectedProduct.name)
-    formData.append('total_amount', amountToPay)
-    
+
     // Serializar los datos de texto incluyendo datos congelados de tasa
     const splitsData = splits.map(s => ({
       amount: s.amount,
@@ -252,16 +247,38 @@ export default function PaymentForm({
       payment_currency: s.payment_currency || 'USD',
       date_rate: s.date_rate || rates?.date || new Date().toISOString().split('T')[0]
     }))
-    formData.append('splits_json', JSON.stringify(splitsData))
 
-    // Adjuntar los archivos
-    splits.forEach((s, i) => {
-      if (s.file) formData.append(`receipt_${i}`, s.file)
-    })
+    const buildFormData = () => {
+      const fd = new FormData()
+      fd.append('product_id', selectedProduct.id)
+      fd.append('concept', selectedProduct.name)
+      fd.append('total_amount', amountToPay)
+      fd.append('splits_json', JSON.stringify(splitsData))
+      splits.forEach((s, i) => {
+        if (s.file) fd.append(`receipt_${i}`, s.file)
+      })
+      return fd
+    }
+
+    const isNetworkError = (e: any) => {
+      const msg = String(e?.message || '').toLowerCase()
+      return msg.includes('failed to fetch') || msg.includes('load failed') || msg.includes('networkerror')
+    }
 
     try {
-      const result = await reportPayment(formData)
-      
+      let result: { error?: string } | undefined
+      try {
+        result = await reportPayment(buildFormData())
+      } catch (firstErr: any) {
+        if (firstErr?.message?.includes('NEXT_REDIRECT') || firstErr?.digest?.includes('NEXT_REDIRECT')) {
+          return
+        }
+        if (!isNetworkError(firstErr)) throw firstErr
+        // ponytail: 1 retry at 800ms covers mobile Wi-Fi <-> LTE handoff; move to presigned R2 upload if >15MB needed
+        await new Promise(resolve => setTimeout(resolve, 800))
+        result = await reportPayment(buildFormData())
+      }
+
       if (result?.error) {
         triggerError(result.error)
         setLoading(false)
@@ -271,7 +288,14 @@ export default function PaymentForm({
       if (err?.message?.includes('NEXT_REDIRECT') || err?.digest?.includes('NEXT_REDIRECT')) {
         return
       }
-      triggerError(err?.message || 'Error de conexión al enviar el comprobante. Intenta nuevamente.')
+      const rawMsg = String(err?.message || '')
+      let friendlyMsg = rawMsg || 'Error de conexión al enviar el comprobante. Intenta nuevamente.'
+      if (isNetworkError(err)) {
+        friendlyMsg = 'Error de red al subir el comprobante. Verifica tu señal de internet, toca nuevamente la casilla del comprobante para volver a cargarlo e intenta de nuevo.'
+      } else if (rawMsg.toLowerCase().includes('failed to find server action') || rawMsg.toLowerCase().includes('unexpected response')) {
+        friendlyMsg = 'La aplicación acaba de actualizarse. Por favor recarga la página e intenta nuevamente.'
+      }
+      triggerError(friendlyMsg)
       setLoading(false)
     }
   }
@@ -652,6 +676,7 @@ export default function PaymentForm({
                         accept="image/*,image/heic,image/heif,image/jpeg,image/png,image/webp" 
                         onChange={async (e) => {
                           const file = e.target.files?.[0]
+                          e.target.value = ''
                           if (file) {
                             if (file.size > 15 * 1024 * 1024) {
                               triggerError('La imagen supera los 15MB. Por favor selecciona una imagen más ligera.')

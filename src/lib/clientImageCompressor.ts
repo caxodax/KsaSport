@@ -11,12 +11,31 @@
  * - Evita de raíz el límite estricto de 4.5MB en Vercel Serverless Functions (HTTP 413 Payload Too Large).
  */
 
+/**
+ * Copia inmediatamente los bytes del archivo a memoria RAM para desacoplarlo de
+ * descriptores temporales del SO móvil (ej. Android Photo Picker content:// URIs
+ * que expiran al cambiar de app y causan TypeError: Failed to fetch en FormData).
+ */
+async function detachFileFromOS(file: File): Promise<File> {
+  try {
+    const buffer = await file.arrayBuffer();
+    return new File([buffer], file.name || 'comprobante.jpg', {
+      type: file.type || 'application/octet-stream',
+      lastModified: Date.now(),
+    });
+  } catch {
+    return file;
+  }
+}
+
 export async function compressImageClient(
-  file: File,
+  rawFile: File,
   maxDimension = 1920,
   quality = 0.85
 ): Promise<File> {
-  if (!file) return file;
+  if (!rawFile) return rawFile;
+
+  const file = await detachFileFromOS(rawFile);
 
   const ext = (file.name.split('.').pop() || '').toLowerCase();
   const isImageMime = file.type ? file.type.startsWith('image/') : false;

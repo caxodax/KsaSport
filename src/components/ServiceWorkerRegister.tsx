@@ -10,7 +10,17 @@ const LAST_CHECK_KEY = 'ksasport_last_version_check_at';
 const RELOAD_GUARD_KEY = 'ksasport_last_reload_at';
 const CLIENT_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || 'dev';
 
+function isTransactionalFormScreen(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname;
+  return (
+    path.startsWith('/portal/dashboard/pagos') ||
+    path.startsWith('/portal/dashboard/cantina')
+  );
+}
+
 function safeReload() {
+  if (isTransactionalFormScreen()) return;
   try {
     const lastReload = Number(sessionStorage.getItem(RELOAD_GUARD_KEY) || 0);
     if (Date.now() - lastReload < RELOAD_GUARD_MS) return;
