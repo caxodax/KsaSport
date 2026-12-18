@@ -4,7 +4,7 @@ import PaymentForm from './PaymentForm'
 import { redirect } from 'next/navigation'
 import { getTodayRates } from '@/lib/exchangeRate'
 import { findParentProduct, getEffectiveOptInProductId } from '@/lib/productHierarchy'
-import { isPaymentLate } from '@/lib/dateUtils'
+import { isPaymentLate, resolveMensualidadPeriod } from '@/lib/dateUtils'
 
 export const revalidate = 0
 
@@ -176,24 +176,9 @@ export default async function PagosPage() {
     const isMensualidad = p.name.toLowerCase().includes('mensualidad') || p.name.toLowerCase().includes('cuota');
     let penaltyApplied = 0;
     if (isMensualidad) {
-      let year: number | null = null;
-      let month: number | null = null;
-      if (p.start_date) {
-        const parts = p.start_date.split('T')[0].split('-').map(Number);
-        if (parts.length >= 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
-          year = parts[0];
-          month = parts[1];
-        }
-      }
-      if (!month) {
-        const nameLower = p.name.toLowerCase();
-        const months = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-        const foundIdx = months.findIndex(m => nameLower.includes(m));
-        if (foundIdx !== -1) {
-          month = foundIdx + 1;
-          year = new Date().getFullYear();
-        }
-      }
+      const period = resolveMensualidadPeriod(p.name, p.start_date, p.end_date);
+      const year = period?.year ?? null;
+      const month = period?.month ?? null;
 
       // Si es mensualidad y el atleta tiene paid_until que cubre el fin de este mes,
       // se reconoce como pagado base aunque el pago se haya registrado directamente en taquilla o admin

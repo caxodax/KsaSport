@@ -3,6 +3,12 @@ import { checkAdminPermission } from '@/lib/auth-admin'
 import { parseDateRange } from '@/lib/dateRange'
 import { getTodayRates } from '@/lib/exchangeRate'
 import { getCachedTeams, getCachedCategories } from '@/lib/catalogCache'
+import {
+  computeAthleteCreditSummary,
+  normalizeCurrency,
+  type AthleteCreditSummary,
+  type CantinaCurrency,
+} from '@/lib/cantinaCurrency'
 import CantinaHub from './CantinaHub'
 
 export const revalidate = 0
@@ -17,7 +23,7 @@ export default async function CantinaPage({
   const { startDate, endDate, formattedRange } = parseDateRange(resolvedParams)
   const supabase = getServiceSupabase()
 
-  // 1. Obtener Categorías de Comida y Productos
+  // 1. Obtener Categorías de Comida, Productos, Historial Filtrado y Saldos Globales
   const [
     { data: foodCategories },
     { data: foodProducts },
@@ -25,6 +31,8 @@ export default async function CantinaPage({
     { data: creditAccounts },
     { data: foodOrders },
     { data: foodPayments },
+    { data: allOrdersForBalance },
+    { data: allCompletedPaymentsForBalance },
     teams,
     sportCategories,
     rates
@@ -43,10 +51,58 @@ export default async function CantinaPage({
       .gte('created_at', startDate.toISOString())
       .lte('created_at', endDate.toISOString())
       .order('created_at', { ascending: false }),
+    supabase.from('food_orders').select('*, food_order_items(*)'),
+    supabase.from('food_payments').select('*').eq('status', 'Completado'),
     getCachedTeams(),
     getCachedCategories(),
     getTodayRates()
   ])
+
+  const productCurrencyMap = new Map<string, CantinaCurrency>()
+  for (const p of foodProducts || []) {
+    if (p?.id) {
+      productCurrencyMap.set(p.id, normalizeCurrency(p.currency))
+    }
+  }
+
+  const ordersByAthlete = new Map<string, any[]>()
+  for (const order of allOrdersForBalance || []) {
+    if (!order?.athlete_id) continue
+    const list = ordersByAthlete.get(order.athlete_id) || []
+    list.push(order)
+    ordersByAthlete.set(order.athlete_id, list)
+  }
+
+  const paymentsByAthlete = new Map<string, any[]>()
+  for (const payment of allCompletedPaymentsForBalance || []) {
+    if (!payment?.athlete_id) continue
+    const list = paymentsByAthlete.get(payment.athlete_id) || []
+    list.push(payment)
+    paymentsByAthlete.set(payment.athlete_id, list)
+  }
+
+  const accountByAthlete = new Map<string, any>()
+  for (const acc of creditAccounts || []) {
+    if (acc?.athlete_id) {
+      accountByAthlete.set(acc.athlete_id, acc)
+    }
+  }
+
+  const athleteIds = new Set<string>()
+  for (const a of athletes || []) if (a?.id) athleteIds.add(a.id)
+  for (const id of accountByAthlete.keys()) athleteIds.add(id)
+  for (const id of ordersByAthlete.keys()) athleteIds.add(id)
+  for (const id of paymentsByAthlete.keys()) athleteIds.add(id)
+
+  const creditSummaries: Record<string, AthleteCreditSummary> = {}
+  for (const athleteId of athleteIds) {
+    creditSummaries[athleteId] = computeAthleteCreditSummary(
+      ordersByAthlete.get(athleteId) || [],
+      paymentsByAthlete.get(athleteId) || [],
+      accountByAthlete.get(athleteId) || null,
+      productCurrencyMap
+    )
+  }
 
   return (
     <div className="p-3 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full">
@@ -55,6 +111,7 @@ export default async function CantinaPage({
         foodProducts={foodProducts || []}
         athletes={athletes || []}
         creditAccounts={creditAccounts || []}
+        creditSummaries={creditSummaries}
         foodOrders={foodOrders || []}
         foodPayments={foodPayments || []}
         teams={teams || []}

@@ -1401,6 +1401,7 @@ export async function exportPaymentsToExcel(data: PaymentsExportData) {
 
 export interface CantinaExportData {
   dateRangeStr: string;
+  filtersSummary?: string;
   totalVentas: number;
   totalCobrado: number;
   totalDeuda: number;
@@ -1411,6 +1412,7 @@ export interface CantinaExportData {
     cedula: string;
     teamName: string;
     itemsSummary: string;
+    currency: string;
     total: number;
     notes?: string | null;
   }[];
@@ -1420,6 +1422,7 @@ export interface CantinaExportData {
     athleteName: string;
     cedula: string;
     method: string;
+    currency: string;
     amount: number;
     transferredAmount?: number | null;
     exchangeRate?: number | null;
@@ -1431,6 +1434,36 @@ export interface CantinaExportData {
 export async function exportCantinaLedgerToExcel(data: CantinaExportData) {
   const workbook = createKsaWorkbook();
 
+  const getCurrencyCode = (c?: string | null) => {
+    const upper = typeof c === 'string' ? c.trim().toUpperCase() : '';
+    if (upper === 'USD') return 'USD';
+    if (upper === 'USDT') return 'USDT';
+    return 'EUR';
+  };
+
+  const getCurrencyNumFmt = (c?: string | null) => {
+    const code = getCurrencyCode(c);
+    if (code === 'USD') return '"$"#,##0.00';
+    if (code === 'USDT') return '#,##0.00" USDT"';
+    return '"€"#,##0.00';
+  };
+
+  const applyFilterBanner = (ws: ExcelJS.Worksheet, lastCol: string) => {
+    if (!data.filtersSummary) {
+      styleKsaHeaderRow(ws.getRow(1), 26);
+      return;
+    }
+    ws.insertRow(1, [data.filtersSummary]);
+    ws.mergeCells(`A1:${lastCol}1`);
+    const noteCell = ws.getCell('A1');
+    noteCell.value = `Filtros: ${data.filtersSummary}`;
+    noteCell.font = { name: 'Segoe UI', size: 10, italic: true, color: { argb: 'FF334155' } };
+    noteCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+    noteCell.alignment = { vertical: 'middle', horizontal: 'left' };
+    ws.getRow(1).height = 20;
+    styleKsaHeaderRow(ws.getRow(2), 26);
+  };
+
   // Pestaña 1: Ventas y Consumos
   const wsOrders = workbook.addWorksheet('Ventas Créditos', { views: [{ showGridLines: true }] });
   wsOrders.columns = [
@@ -1440,13 +1473,15 @@ export async function exportCantinaLedgerToExcel(data: CantinaExportData) {
     { header: 'Cédula', key: 'cedula', width: 16 },
     { header: 'Equipo', key: 'team', width: 22 },
     { header: 'Detalle de Productos', key: 'items', width: 35 },
-    { header: 'Total (€)', key: 'total', width: 14 },
+    { header: 'Moneda', key: 'currency', width: 10 },
+    { header: 'Total', key: 'total', width: 14 },
     { header: 'Observaciones', key: 'notes', width: 25 },
   ];
 
-  styleKsaHeaderRow(wsOrders.getRow(1), 26);
+  applyFilterBanner(wsOrders, 'I');
 
   data.orders.forEach((o, i) => {
+    const curr = getCurrencyCode(o.currency);
     const row = wsOrders.addRow({
       index: i + 1,
       date: o.date,
@@ -1454,10 +1489,12 @@ export async function exportCantinaLedgerToExcel(data: CantinaExportData) {
       cedula: formatCedula(o.cedula),
       team: o.teamName || 'Sin Equipo',
       items: o.itemsSummary,
+      currency: curr,
       total: Number(o.total),
       notes: o.notes || '-'
     });
-    row.getCell('total').numFmt = '"€"#,##0.00';
+    row.getCell('currency').alignment = { vertical: 'middle', horizontal: 'center' };
+    row.getCell('total').numFmt = getCurrencyNumFmt(curr);
   });
 
   // Pestaña 2: Pagos y Abonos
@@ -1468,29 +1505,33 @@ export async function exportCantinaLedgerToExcel(data: CantinaExportData) {
     { header: 'Atleta', key: 'athlete', width: 26 },
     { header: 'Cédula', key: 'cedula', width: 16 },
     { header: 'Método de Pago', key: 'method', width: 22 },
-    { header: 'Monto (€)', key: 'amount', width: 14 },
+    { header: 'Moneda', key: 'currency', width: 10 },
+    { header: 'Monto', key: 'amount', width: 14 },
     { header: 'Monto en Bs', key: 'amountBs', width: 18 },
-    { header: 'Tasa BCV (€)', key: 'rate', width: 14 },
+    { header: 'Tasa BCV', key: 'rate', width: 14 },
     { header: 'Referencia', key: 'ref', width: 18 },
     { header: 'Estatus', key: 'status', width: 15 },
   ];
 
-  styleKsaHeaderRow(wsPayments.getRow(1), 26);
+  applyFilterBanner(wsPayments, 'K');
 
   data.payments.forEach((p, i) => {
+    const curr = getCurrencyCode(p.currency);
     const row = wsPayments.addRow({
       index: i + 1,
       date: p.date,
       athlete: p.athleteName,
       cedula: formatCedula(p.cedula),
       method: p.method,
+      currency: curr,
       amount: Number(p.amount),
       amountBs: p.transferredAmount ? Number(p.transferredAmount) : null,
       rate: p.exchangeRate ? Number(p.exchangeRate) : null,
       ref: p.reference || '-',
       status: p.status
     });
-    row.getCell('amount').numFmt = '"€"#,##0.00';
+    row.getCell('currency').alignment = { vertical: 'middle', horizontal: 'center' };
+    row.getCell('amount').numFmt = getCurrencyNumFmt(curr);
     if (p.transferredAmount) row.getCell('amountBs').numFmt = '"Bs."#,##0.00';
     if (p.exchangeRate) row.getCell('rate').numFmt = '#,##0.00';
   });

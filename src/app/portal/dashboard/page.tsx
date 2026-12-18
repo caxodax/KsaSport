@@ -12,6 +12,12 @@ import PushNotificationCard from '@/components/portal/PushNotificationCard'
 import B2BLeadCard from '@/components/portal/B2BLeadCard'
 import { formatCedula } from '@/lib/cedula'
 import { formatLocalDate } from '@/lib/dateUtils'
+import {
+  computeAthleteCreditSummary,
+  formatCantinaMoney,
+  normalizeCurrency,
+  type CantinaCurrency
+} from '@/lib/cantinaCurrency'
 
 export const revalidate = 0;
 
@@ -246,9 +252,53 @@ export default async function PortalDashboard() {
   // Consultar cuenta de crédito de cantina
   const { data: foodCredit } = await adminSupabase
     .from('food_credit_accounts')
-    .select('balance, credit_limit')
+    .select('*')
     .eq('athlete_id', athlete.id)
     .maybeSingle()
+
+  let cantinaDebtLabel = ''
+  if (Number(foodCredit?.balance || 0) > 0) {
+    const [
+      { data: foodOrders },
+      { data: foodPayments },
+      { data: foodProducts }
+    ] = await Promise.all([
+      adminSupabase
+        .from('food_orders')
+        .select('*, food_order_items(*)')
+        .eq('athlete_id', athlete.id),
+      adminSupabase
+        .from('food_payments')
+        .select('*')
+        .eq('athlete_id', athlete.id)
+        .eq('status', 'Completado'),
+      adminSupabase
+        .from('food_products')
+        .select('id, currency')
+    ])
+
+    const productCurrencyMap = new Map<string, CantinaCurrency>()
+    for (const prod of foodProducts || []) {
+      productCurrencyMap.set(prod.id, normalizeCurrency(prod.currency))
+    }
+
+    const creditSummary = computeAthleteCreditSummary(
+      foodOrders || [],
+      foodPayments || [],
+      foodCredit,
+      productCurrencyMap
+    )
+
+    if (creditSummary.activeCurrencies.length === 1) {
+      const c = creditSummary.activeCurrencies[0]
+      cantinaDebtLabel = `Deuda: ${formatCantinaMoney(creditSummary.balances[c], c)} ${c}`
+    } else if (creditSummary.activeCurrencies.length > 1) {
+      cantinaDebtLabel = `Deuda: ${creditSummary.activeCurrencies.map(c => formatCantinaMoney(creditSummary.balances[c], c)).join(' + ')}`
+    } else {
+      const c = creditSummary.primaryCurrency
+      cantinaDebtLabel = `Deuda: ${formatCantinaMoney(Number(foodCredit?.balance || 0), c)} ${c}`
+    }
+  }
 
   return (
     <div className="relative flex-1 w-full max-w-7xl min-w-0 mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
@@ -543,9 +593,9 @@ export default async function PortalDashboard() {
               <div>
                 <div className="flex items-center gap-2">
                   <h3 className="font-black text-base text-white">Créditos KsaSports</h3>
-                  {Number(foodCredit?.balance || 0) > 0 ? (
+                  {cantinaDebtLabel ? (
                     <span className="bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[10px] font-black px-2.5 py-0.5 rounded-full">
-                      Deuda: €{Number(foodCredit?.balance || 0).toFixed(2)}
+                      {cantinaDebtLabel}
                     </span>
                   ) : (
                     <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-black px-2.5 py-0.5 rounded-full">

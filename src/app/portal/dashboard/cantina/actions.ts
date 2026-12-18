@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server"
 import { getServiceSupabase } from "@/lib/supabase"
 import { uploadImageToCloudflare } from "@/lib/cloudflare"
 import { revalidatePath } from "next/cache"
+import { normalizeCurrency } from "@/lib/cantinaCurrency"
 
 export async function reportFoodPayment(formData: FormData) {
   const supabase = await createClient()
@@ -28,6 +29,7 @@ export async function reportFoodPayment(formData: FormData) {
 
   // 2. Extraer datos del formulario
   const amount = Number(formData.get("amount"))
+  const currency = normalizeCurrency(formData.get("currency") as string)
   const method = formData.get("method") as string
   const reference = (formData.get("reference") as string) || ""
   const transferred_amount = formData.get("transferred_amount") ? Number(formData.get("transferred_amount")) : null
@@ -68,20 +70,30 @@ export async function reportFoodPayment(formData: FormData) {
   }
 
   // 5. Registrar el pago en food_payments con estatus Pendiente
-  const { error: insertErr } = await adminSupabase
+  const paymentPayload = {
+    athlete_id: athlete.id,
+    account_id: account?.id || null,
+    amount: Number(amount.toFixed(2)),
+    transferred_amount: transferred_amount ? Number(transferred_amount.toFixed(2)) : null,
+    exchange_rate: exchange_rate ? Number(exchange_rate.toFixed(4)) : null,
+    method: method,
+    reference_number: reference.trim() || null,
+    receipt_url: receiptUrl,
+    status: "Pendiente",
+    registered_by: "athlete"
+  }
+
+  let { error: insertErr } = await adminSupabase
     .from("food_payments")
-    .insert([{
-      athlete_id: athlete.id,
-      account_id: account?.id || null,
-      amount: Number(amount.toFixed(2)),
-      transferred_amount: transferred_amount ? Number(transferred_amount.toFixed(2)) : null,
-      exchange_rate: exchange_rate ? Number(exchange_rate.toFixed(4)) : null,
-      method: method,
-      reference_number: reference.trim() || null,
-      receipt_url: receiptUrl,
-      status: "Pendiente",
-      registered_by: "athlete"
-    }])
+    .insert([{ ...paymentPayload, currency }])
+
+  // Zero-downtime fallback if migration_cantina_multicurrency.sql has not been applied yet
+  if (insertErr?.code === "PGRST204") {
+    const retry = await adminSupabase
+      .from("food_payments")
+      .insert([paymentPayload])
+    insertErr = retry.error
+  }
 
   if (insertErr) {
     return { error: "Error al registrar el pago: " + insertErr.message }

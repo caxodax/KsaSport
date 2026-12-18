@@ -9,7 +9,7 @@ import Pagination from './Pagination';
 import DateRangeFilter from './DateRangeFilter';
 import { parseDateRange } from '@/lib/dateRange';
 import { cleanCedula, formatCedula } from '@/lib/cedula';
-import { formatLocalDate, isPaymentLate } from '@/lib/dateUtils';
+import { formatLocalDate, isPaymentLate, resolveMensualidadPeriod } from '@/lib/dateUtils';
 import { ProductFilterItem } from './MultiSelectProductFilter';
 import { findParentProduct, getEffectiveOptInProductId } from '@/lib/productHierarchy';
 
@@ -258,24 +258,9 @@ export default async function DashboardPage({
         let penaltyForProduct = 0;
         const isMensualidad = p.name.toLowerCase().includes('mensualidad') || p.name.toLowerCase().includes('cuota');
         if (isMensualidad && !isExempt) {
-          let year: number | null = null;
-          let month: number | null = null;
-          if (p.start_date) {
-            const parts = p.start_date.split('T')[0].split('-').map(Number);
-            if (parts.length >= 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
-              year = parts[0];
-              month = parts[1];
-            }
-          }
-          if (!month) {
-            const nameLower = p.name.toLowerCase();
-            const months = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-            const foundIdx = months.findIndex(m => nameLower.includes(m));
-            if (foundIdx !== -1) {
-              month = foundIdx + 1;
-              year = new Date().getFullYear();
-            }
-          }
+          const period = resolveMensualidadPeriod(p.name, p.start_date, p.end_date);
+          const year = period?.year ?? null;
+          const month = period?.month ?? null;
 
           if (year && month) {
             const catRule = categoryPenaltyMap.get(athleteCat.trim().toLowerCase());

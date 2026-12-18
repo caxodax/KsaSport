@@ -150,3 +150,53 @@ export function isPaymentLate(
   return pDate.getTime() >= deadlineUtc.getTime();
 }
 
+const SPANISH_MONTHS = [
+  'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+  'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
+];
+
+/**
+ * Extrae el (year, month) objetivo de una mensualidad.
+ * Prioriza el mes/año explícito en el nombre (ej. "Mensualidad Krown Enero 2027")
+ * para que una fecha de inicio anticipada (ej. 18 dic 2026) no dispare mora prematura.
+ * Si el nombre no contiene un mes, usa start_date como respaldo.
+ */
+export function resolveMensualidadPeriod(
+  name: string,
+  startDate?: string | null,
+  endDate?: string | null
+): { year: number; month: number } | null {
+  const startParts = startDate ? startDate.split('T')[0].split('-').map(Number) : [];
+  const startYear = startParts.length >= 2 && !isNaN(startParts[0]) ? startParts[0] : null;
+  const startMonth = startParts.length >= 2 && !isNaN(startParts[1]) ? startParts[1] : null;
+
+  const endParts = endDate ? endDate.split('T')[0].split('-').map(Number) : [];
+  const endYear = endParts.length >= 2 && !isNaN(endParts[0]) ? endParts[0] : null;
+  const endMonth = endParts.length >= 2 && !isNaN(endParts[1]) ? endParts[1] : null;
+
+  const nameLower = (name || '').toLowerCase();
+  const foundIdx = SPANISH_MONTHS.findIndex((m) => nameLower.includes(m));
+  if (foundIdx !== -1) {
+    const month = foundIdx + 1;
+    const explicitYearMatch = nameLower.match(/\b(20\d{2})\b/);
+    let year: number;
+    if (explicitYearMatch) {
+      year = Number(explicitYearMatch[1]);
+    } else if (endYear && endMonth === month) {
+      year = endYear;
+    } else if (startYear && startMonth) {
+      year = month < startMonth ? startYear + 1 : startYear;
+    } else {
+      year = new Date().getFullYear();
+    }
+    return { year, month };
+  }
+
+  if (startYear && startMonth) {
+    return { year: startYear, month: startMonth };
+  }
+
+  return null;
+}
+
+

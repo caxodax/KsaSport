@@ -8,7 +8,7 @@ import {
 } from 'lucide-react'
 import { recordManualPayment } from './actions'
 import { toast } from 'sonner'
-import { isPaymentLate } from '@/lib/dateUtils'
+import { isPaymentLate, resolveMensualidadPeriod } from '@/lib/dateUtils'
 
 export interface AthleteProductForPayment {
   id: string
@@ -73,26 +73,9 @@ export default function ManualPaymentModal({
 
   let isLate = false
   if (isMensualidad && selectedProduct) {
-    let year: number | null = null
-    let month: number | null = null
-    if (selectedProduct.start_date) {
-      const parts = selectedProduct.start_date.split('T')[0].split('-').map(Number)
-      if (parts.length >= 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
-        year = parts[0]
-        month = parts[1]
-      }
-    }
-    if (!month) {
-      const nameLower = selectedProduct.name.toLowerCase()
-      const months = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
-      const foundIdx = months.findIndex(m => nameLower.includes(m))
-      if (foundIdx !== -1) {
-        month = foundIdx + 1
-        year = new Date().getFullYear()
-      }
-    }
-    if (year && month) {
-      if (isPaymentLate(paymentDate, year, month, graceDays)) {
+    const period = resolveMensualidadPeriod(selectedProduct.name, selectedProduct.start_date, selectedProduct.end_date)
+    if (period) {
+      if (isPaymentLate(paymentDate, period.year, period.month, graceDays)) {
         isLate = true
       }
     }

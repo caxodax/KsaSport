@@ -24,6 +24,18 @@ import { formatCedula } from "@/lib/cedula"
 import { reportFoodPayment } from "./actions"
 import { compressImageClient } from "@/lib/clientImageCompressor"
 import EmptyState from "@/components/ui/EmptyState"
+import {
+  computeAthleteCreditSummary,
+  computeSummaryBs,
+  currencySymbol,
+  formatCantinaMoney,
+  getRateForCurrency,
+  resolveOrderCurrency,
+  resolveOrderItemsWithCurrency,
+  resolvePaymentCurrency,
+  type AthleteCreditSummary,
+  type CantinaCurrency
+} from "@/lib/cantinaCurrency"
 
 interface CantinaPortalClientProps {
   athlete: any
@@ -32,6 +44,7 @@ interface CantinaPortalClientProps {
     balance: number
     credit_limit: number
   }
+  creditSummary?: AthleteCreditSummary
   orders: any[]
   payments: any[]
   rates: any
@@ -40,13 +53,23 @@ interface CantinaPortalClientProps {
 export default function CantinaPortalClient({
   athlete,
   creditAccount,
+  creditSummary,
   orders,
   payments,
   rates
 }: CantinaPortalClientProps) {
+  const summary: AthleteCreditSummary = creditSummary || computeAthleteCreditSummary(
+    orders || [],
+    (payments || []).filter(p => p.status === "Completado"),
+    creditAccount
+  )
+  const defaultCurrency: CantinaCurrency = summary.primaryCurrency
+  const defaultBalance = summary.balances[defaultCurrency] || 0
+
   const [activeTab, setActiveTab] = useState<"orders" | "payments">("orders")
   const [isPayModalOpen, setIsPayModalOpen] = useState(false)
-  const [payAmount, setPayAmount] = useState<string>(creditAccount.balance > 0 ? creditAccount.balance.toString() : "")
+  const [payCurrency, setPayCurrency] = useState<CantinaCurrency>(defaultCurrency)
+  const [payAmount, setPayAmount] = useState<string>(defaultBalance > 0 ? defaultBalance.toString() : "")
   const [payMethod, setPayMethod] = useState<string>("Pago Móvil")
   const [payReference, setPayReference] = useState<string>("")
   const [receiptFile, setReceiptFile] = useState<File | null>(null)
@@ -58,19 +81,29 @@ export default function CantinaPortalClient({
     setTimeout(() => setToast(null), 4000)
   }
 
-  const bcvEuroRate = Number(rates?.eur || rates?.usd || 0)
-  const balanceEUR = Number(creditAccount.balance || 0)
-  const balanceBs = balanceEUR * bcvEuroRate
-  const creditLimitEUR = Number(creditAccount.credit_limit || 50)
-  const availableCreditEUR = Math.max(0, creditLimitEUR - balanceEUR)
+  const primaryCurrency = summary.primaryCurrency
+  const balanceBs = computeSummaryBs(summary, rates)
+  const creditLimit = Number(summary.creditLimit ?? creditAccount.credit_limit ?? 50)
+  const availableCredit = Math.max(0, creditLimit - summary.totalNominal)
+  const singleActiveCurrency = summary.activeCurrencies.length === 1 ? summary.activeCurrencies[0] : null
+  const singleActiveRate = singleActiveCurrency ? getRateForCurrency(rates, singleActiveCurrency) : 0
 
-  // Desglose de bolívares en el formulario de pago
-  const inputAmountEUR = Number(payAmount) || 0
-  const inputAmountBs = inputAmountEUR * bcvEuroRate
+  // Desglose de bolívares en el formulario de pago según la moneda seleccionada
+  const effectiveRate = getRateForCurrency(rates, payCurrency)
+  const inputAmount = Number(payAmount) || 0
+  const inputAmountBs = inputAmount * effectiveRate
+
+  const openPayModal = () => {
+    const initialCurr = summary.primaryCurrency
+    const initialBal = summary.balances[initialCurr] || 0
+    setPayCurrency(initialCurr)
+    setPayAmount(initialBal > 0 ? initialBal.toString() : "")
+    setIsPayModalOpen(true)
+  }
 
   const handleSubmitPayment = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (inputAmountEUR <= 0) {
+    if (inputAmount <= 0) {
       showToast("Ingresa un monto válido a pagar.", "error")
       return
     }
@@ -78,11 +111,12 @@ export default function CantinaPortalClient({
     setIsSubmittingPay(true)
     try {
       const formData = new FormData()
-      formData.append("amount", inputAmountEUR.toString())
+      formData.append("amount", inputAmount.toString())
+      formData.append("currency", payCurrency)
       formData.append("method", payMethod)
       formData.append("reference", payReference)
       formData.append("transferred_amount", inputAmountBs.toFixed(2))
-      formData.append("exchange_rate", bcvEuroRate.toString())
+      formData.append("exchange_rate", effectiveRate.toString())
       if (receiptFile) {
         formData.append("receipt", receiptFile)
       }
@@ -151,34 +185,56 @@ export default function CantinaPortalClient({
 
           <div className="flex flex-col items-start md:items-end gap-1 bg-white/10 backdrop-blur-md p-4 rounded-2xl border border-white/15">
             <span className="text-[10px] uppercase font-bold text-gray-300">Saldo Deudor Actual</span>
-            <div className="text-3xl font-black text-white">
-              €{balanceEUR.toFixed(2)}{" "}
-              <span className="text-xs font-normal text-kasa-dorado">EUR</span>
-            </div>
-            {bcvEuroRate > 0 && balanceEUR > 0 && (
-              <span className="text-xs font-bold text-amber-200">
-                ≈ Bs. {balanceBs.toLocaleString("es-VE", { minimumFractionDigits: 2 })} (@ Bs. {bcvEuroRate.toFixed(2)})
-              </span>
+            {summary.activeCurrencies.length === 0 ? (
+              <div className="text-3xl font-black text-white">
+                {formatCantinaMoney(0, primaryCurrency)}{" "}
+                <span className="text-xs font-normal text-kasa-dorado">{primaryCurrency}</span>
+              </div>
+            ) : singleActiveCurrency ? (
+              <>
+                <div className="text-3xl font-black text-white">
+                  {formatCantinaMoney(summary.balances[singleActiveCurrency], singleActiveCurrency)}{" "}
+                  <span className="text-xs font-normal text-kasa-dorado">{singleActiveCurrency}</span>
+                </div>
+                {singleActiveRate > 0 && (
+                  <span className="text-xs font-bold text-amber-200">
+                    ≈ Bs. {balanceBs.toLocaleString("es-VE", { minimumFractionDigits: 2 })} (@ Bs. {singleActiveRate.toFixed(2)})
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="flex flex-col items-start md:items-end gap-0.5">
+                  {summary.activeCurrencies.map(c => (
+                    <div key={c} className="text-2xl font-black text-white leading-tight">
+                      {formatCantinaMoney(summary.balances[c], c)}{" "}
+                      <span className="text-xs font-normal text-kasa-dorado">{c}</span>
+                    </div>
+                  ))}
+                </div>
+                {balanceBs > 0 && (
+                  <span className="text-xs font-bold text-amber-200">
+                    ≈ Bs. {balanceBs.toLocaleString("es-VE", { minimumFractionDigits: 2 })}
+                  </span>
+                )}
+              </>
             )}
             <div className="text-[10px] text-white/60 mt-1 flex gap-2 border-t border-white/10 pt-1">
-              <span>Límite: €{creditLimitEUR.toFixed(2)}</span>
+              <span>Límite: {formatCantinaMoney(creditLimit, primaryCurrency)}</span>
               <span>•</span>
-              <span className="text-emerald-300">Disponible: €{availableCreditEUR.toFixed(2)}</span>
+              <span className="text-emerald-300">Disponible: {formatCantinaMoney(availableCredit, primaryCurrency)}</span>
             </div>
           </div>
         </div>
 
         {/* Botón Destacado de Pago */}
-        {balanceEUR > 0 && (
+        {summary.hasDebt && (
           <div className="mt-6 pt-5 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4">
             <p className="text-xs text-white/80 font-medium">
               Puedes pagar la totalidad de tu saldo o hacer un abono parcial.
             </p>
             <button
-              onClick={() => {
-                setPayAmount(balanceEUR.toString())
-                setIsPayModalOpen(true)
-              }}
+              onClick={openPayModal}
               className="w-full sm:w-auto px-6 py-3 bg-gradient-to-r from-kasa-dorado to-yellow-500 hover:from-yellow-400 hover:to-yellow-500 text-kasa-vinotinto font-black text-xs sm:text-sm rounded-2xl transition-all shadow-lg active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
             >
               <CreditCard className="w-4 h-4" />
@@ -228,7 +284,18 @@ export default function CantinaPortalClient({
             />
           ) : (
             orders.map(order => {
-              const items = order.food_order_items || []
+              const items = resolveOrderItemsWithCurrency(order)
+              const orderTotalsByCurr = new Map<CantinaCurrency, number>()
+              for (const it of items) {
+                const amt =
+                  it.subtotal !== undefined && it.subtotal !== null
+                    ? Number(it.subtotal)
+                    : Number(it.unit_price || 0) * Number(it.quantity ?? 1)
+                orderTotalsByCurr.set(it.currency, (orderTotalsByCurr.get(it.currency) || 0) + amt)
+              }
+              const orderCurrEntries = Array.from(orderTotalsByCurr.entries())
+              const orderCurrency = resolveOrderCurrency(order)
+
               return (
                 <div key={order.id} className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-100 shadow-2xs space-y-3">
                   <div className="flex justify-between items-start">
@@ -247,10 +314,25 @@ export default function CantinaPortalClient({
                         <p className="text-xs text-amber-700 font-medium mt-0.5 italic">Nota: {order.notes}</p>
                       )}
                     </div>
-                    <div className="text-right">
-                      <span className="text-base sm:text-lg font-black text-kasa-vinotinto">
-                        €{Number(order.total).toFixed(2)}
-                      </span>
+                    <div className="text-right flex flex-col items-end gap-0.5">
+                      {orderCurrEntries.length > 1 ? (
+                        orderCurrEntries.map(([curr, amt]) => (
+                          <span key={curr} className="text-sm sm:text-base font-black text-kasa-vinotinto leading-tight">
+                            {formatCantinaMoney(amt, curr)}{" "}
+                            <span className="text-[10px] font-bold text-gray-400">{curr}</span>
+                          </span>
+                        ))
+                      ) : orderCurrEntries.length === 1 ? (
+                        <span className="text-base sm:text-lg font-black text-kasa-vinotinto">
+                          {formatCantinaMoney(orderCurrEntries[0][1], orderCurrEntries[0][0])}{" "}
+                          <span className="text-[10px] font-bold text-gray-400">{orderCurrEntries[0][0]}</span>
+                        </span>
+                      ) : (
+                        <span className="text-base sm:text-lg font-black text-kasa-vinotinto">
+                          {formatCantinaMoney(Number(order.total || 0), orderCurrency)}{" "}
+                          <span className="text-[10px] font-bold text-gray-400">{orderCurrency}</span>
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -262,7 +344,7 @@ export default function CantinaPortalClient({
                           {it.quantity}x {it.product_name}
                         </span>
                         <span className="font-bold text-gray-900">
-                          {it.currency === 'USD' ? '$' : it.currency === 'USDT' ? 'USDT ' : '€'}{Number(it.subtotal).toFixed(2)}
+                          {formatCantinaMoney(Number(it.subtotal), it.currency)}
                         </span>
                       </div>
                     ))}
@@ -285,13 +367,15 @@ export default function CantinaPortalClient({
               badgeText="Historial de Abonos"
               action={{
                 label: 'Reportar Abono',
-                onClick: () => setIsPayModalOpen(true),
+                onClick: openPayModal,
                 variant: 'primary'
               }}
               className="bg-white border-gray-100 shadow-2xs"
             />
           ) : (
-            payments.map(payment => (
+            payments.map(payment => {
+              const payCurr = resolvePaymentCurrency(payment, summary.primaryCurrency)
+              return (
               <div key={payment.id} className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-100 shadow-2xs flex flex-col sm:flex-row justify-between sm:items-center gap-3">
                 <div>
                   <div className="flex items-center gap-2">
@@ -322,7 +406,8 @@ export default function CantinaPortalClient({
 
                 <div className="text-left sm:text-right">
                   <span className="text-base font-black text-gray-900 block">
-                    €{Number(payment.amount).toFixed(2)}
+                    {formatCantinaMoney(Number(payment.amount), payCurr)}{" "}
+                    <span className="text-[10px] font-bold text-gray-400">{payCurr}</span>
                   </span>
                   {payment.transferred_amount && (
                     <span className="text-xs text-gray-400">
@@ -331,7 +416,8 @@ export default function CantinaPortalClient({
                   )}
                 </div>
               </div>
-            ))
+              )
+            })
           )}
         </div>
       )}
@@ -351,9 +437,41 @@ export default function CantinaPortalClient({
             </div>
 
             <form onSubmit={handleSubmitPayment} className="space-y-4">
-              {/* Monto en EUR */}
+              {/* Moneda de Pago */}
+              {summary.activeCurrencies.length > 1 ? (
+                <div>
+                  <label className="text-xs font-bold text-gray-700 block mb-1">Moneda del Saldo a Pagar</label>
+                  <select
+                    value={payCurrency}
+                    onChange={(e) => {
+                      const nextCurr = e.target.value as CantinaCurrency
+                      setPayCurrency(nextCurr)
+                      const nextBal = summary.balances[nextCurr] || 0
+                      setPayAmount(nextBal > 0 ? nextBal.toString() : "")
+                    }}
+                    className="w-full text-xs font-bold px-3.5 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-kasa-dorado"
+                  >
+                    {summary.activeCurrencies.map(c => (
+                      <option key={c} value={c}>
+                        {c} — Deuda: {formatCantinaMoney(summary.balances[c], c)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2">
+                  <span className="text-xs font-bold text-gray-600">Moneda de la Cuenta</span>
+                  <span className="text-xs font-black text-kasa-vinotinto bg-amber-100/80 border border-amber-200 px-2.5 py-0.5 rounded-lg">
+                    {payCurrency === "USDT" ? "USDT" : `${currencySymbol(payCurrency)} ${payCurrency}`}
+                  </span>
+                </div>
+              )}
+
+              {/* Monto en moneda seleccionada */}
               <div>
-                <label className="text-xs font-bold text-gray-700 block mb-1">Monto a Pagar (€ EUR)</label>
+                <label className="text-xs font-bold text-gray-700 block mb-1">
+                  Monto a Pagar ({payCurrency === "USDT" ? "USDT" : `${currencySymbol(payCurrency)} ${payCurrency}`})
+                </label>
                 <input
                   type="number"
                   step="0.01"
@@ -363,9 +481,9 @@ export default function CantinaPortalClient({
                   onChange={(e) => setPayAmount(e.target.value)}
                   className="w-full text-sm font-black px-3.5 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-kasa-dorado"
                 />
-                {bcvEuroRate > 0 && inputAmountEUR > 0 && (
+                {effectiveRate > 0 && inputAmount > 0 && (
                   <p className="text-xs text-amber-700 font-bold mt-1">
-                    Equivalente oficial: Bs. {inputAmountBs.toLocaleString("es-VE", { minimumFractionDigits: 2 })} (@ Bs. {bcvEuroRate.toFixed(2)})
+                    Equivalente oficial: Bs. {inputAmountBs.toLocaleString("es-VE", { minimumFractionDigits: 2 })} (@ Bs. {effectiveRate.toFixed(2)})
                   </p>
                 )}
               </div>

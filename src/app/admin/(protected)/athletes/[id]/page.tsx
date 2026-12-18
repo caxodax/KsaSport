@@ -8,9 +8,15 @@ import ManualPaymentModal from './ManualPaymentModal'
 import VoidPaymentButton from './VoidPaymentButton'
 import ResetAthletePasswordModal from './ResetAthletePasswordModal'
 import { formatCedula } from '@/lib/cedula'
-import { formatLocalDate, isPaymentLate } from '@/lib/dateUtils'
+import { formatLocalDate, isPaymentLate, resolveMensualidadPeriod } from '@/lib/dateUtils'
 import { findParentProduct, getEffectiveOptInProductId } from '@/lib/productHierarchy'
 import { checkAdminPermission } from '@/lib/auth-admin'
+import {
+  computeAthleteCreditSummary,
+  formatCantinaMoney,
+  normalizeCurrency,
+  type CantinaCurrency
+} from '@/lib/cantinaCurrency'
 
 export const revalidate = 0
 
@@ -100,9 +106,53 @@ export default async function AthleteProfilePage({
   // 5.1 Fetch Cantina Credit Account
   const { data: foodCredit } = await supabase
     .from('food_credit_accounts')
-    .select('balance, credit_limit')
+    .select('*')
     .eq('athlete_id', athlete.id)
     .maybeSingle()
+
+  let cantinaDebtLabel = ''
+  if (canViewFinances && Number(foodCredit?.balance || 0) > 0) {
+    const [
+      { data: foodOrders },
+      { data: foodPayments },
+      { data: foodProducts }
+    ] = await Promise.all([
+      supabase
+        .from('food_orders')
+        .select('*, food_order_items(*)')
+        .eq('athlete_id', athlete.id),
+      supabase
+        .from('food_payments')
+        .select('*')
+        .eq('athlete_id', athlete.id)
+        .eq('status', 'Completado'),
+      supabase
+        .from('food_products')
+        .select('id, currency')
+    ])
+
+    const productCurrencyMap = new Map<string, CantinaCurrency>()
+    for (const prod of foodProducts || []) {
+      productCurrencyMap.set(prod.id, normalizeCurrency(prod.currency))
+    }
+
+    const creditSummary = computeAthleteCreditSummary(
+      foodOrders || [],
+      foodPayments || [],
+      foodCredit,
+      productCurrencyMap
+    )
+
+    if (creditSummary.activeCurrencies.length === 1) {
+      const c = creditSummary.activeCurrencies[0]
+      cantinaDebtLabel = `Deuda: ${formatCantinaMoney(creditSummary.balances[c], c)} ${c}`
+    } else if (creditSummary.activeCurrencies.length > 1) {
+      cantinaDebtLabel = `Deuda: ${creditSummary.activeCurrencies.map(c => formatCantinaMoney(creditSummary.balances[c], c)).join(' + ')}`
+    } else {
+      const c = creditSummary.primaryCurrency
+      cantinaDebtLabel = `Deuda: ${formatCantinaMoney(Number(foodCredit?.balance || 0), c)} ${c}`
+    }
+  }
 
   // 5.2 Fetch Settings & Categories for penalty and grace days calculation
   const [{ data: settingsData }, { data: categoriesData }] = await Promise.all([
@@ -160,24 +210,9 @@ export default async function AthleteProfilePage({
     let isWaived = false
 
     if (isMensualidad && !isExempt) {
-      let year: number | null = null
-      let month: number | null = null
-      if (product.start_date) {
-        const parts = product.start_date.split('T')[0].split('-').map(Number)
-        if (parts.length >= 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
-          year = parts[0]
-          month = parts[1]
-        }
-      }
-      if (!month) {
-        const nameLower = product.name.toLowerCase()
-        const months = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
-        const foundIdx = months.findIndex(m => nameLower.includes(m))
-        if (foundIdx !== -1) {
-          month = foundIdx + 1
-          year = new Date().getFullYear()
-        }
-      }
+      const period = resolveMensualidadPeriod(product.name, product.start_date, product.end_date)
+      const year = period?.year ?? null
+      const month = period?.month ?? null
 
       if (year && month) {
         const isPastDeadline = isPaymentLate(null, year, month, effectiveGrace)
@@ -501,7 +536,7 @@ export default async function AthleteProfilePage({
                       <div>
                         <p className="text-[9px] uppercase font-black text-amber-800 tracking-wider leading-none">Créditos</p>
                         <p className="font-black text-xs text-amber-900 mt-0.5">
-                          {Number(foodCredit?.balance || 0) > 0 ? `Deuda: €${Number(foodCredit?.balance || 0).toFixed(2)}` : 'Al día (€0.00)'}
+                          {cantinaDebtLabel || 'Al día'}
                         </p>
                       </div>
                     </Link>
